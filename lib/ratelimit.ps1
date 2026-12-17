@@ -6,9 +6,9 @@ $script:HostBuckets = @{}
 $script:DefaultRate = @{ Burst = 20.0; PerSecond = 20.0 }
 $script:HostRates = @{
     # GitHub REST API: keep well below the 900 requests/minute secondary limit.
-    'api.github.com' = @{ Burst = 10.0; PerSecond = 8.0 }
+    'api.github.com' = @{ Burst = 10.0; PerSecond = 7.0 }
     # GitHub release pages and asset downloads.
-    'github.com'     = @{ Burst = 10.0; PerSecond = 5.0 }
+    'github.com'     = @{ Burst = 10.0; PerSecond = 3.0 }
 }
 
 function Get-HostBucket([string] $Url) {
