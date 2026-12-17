@@ -1,6 +1,12 @@
-# Per-host token bucket rate limiter.
+# HTTP helpers: per-host token bucket rate limiting and download timeouts.
 # Each host has an independent burst capacity and token refill rate.
 # One token is consumed for every HTTP request; callers wait when the bucket is empty.
+
+# A download gets at least 60 seconds, plus one second for every MiB.
+# The larger of the two values is used, so slow but healthy large downloads
+# are allowed to finish while stalled transfers are still aborted.
+$script:DownloadTimeoutBaseSeconds = 60
+$script:DownloadTimeoutBytesPerSecond = 1MB
 
 $script:HostBuckets = @{}
 $script:DefaultRate = @{ Burst = 20.0; PerSecond = 20.0 }
@@ -75,4 +81,78 @@ function Set-HostCooldown([string] $Url, [int] $Seconds) {
     $Bucket.Tokens = 0.0
     $Bucket.Last = $Now
     $Bucket.BlockedUntil = $Now.AddSeconds($Seconds)
+}
+
+function Get-DownloadTimeoutMilliseconds([long] $ContentLength) {
+    $Timeout = [long] $script:DownloadTimeoutBaseSeconds * 1000
+    if ($ContentLength -gt 0) {
+        $SizeTimeout = [long] [Math]::Ceiling($ContentLength / [double] $script:DownloadTimeoutBytesPerSecond) * 1000
+        if ($SizeTimeout -gt $Timeout) { $Timeout = $SizeTimeout }
+    }
+    if ($Timeout -gt [int]::MaxValue) { $Timeout = [int]::MaxValue }
+    return [int] $Timeout
+}
+
+function New-DownloadTimeoutException([int] $TimeoutMilliseconds) {
+    $Seconds = [Math]::Ceiling($TimeoutMilliseconds / 1000.0)
+    return New-Object System.Net.WebException -ArgumentList @(
+        "Download timed out after $Seconds seconds.",
+        [System.Net.WebExceptionStatus]::Timeout
+    )
+}
+
+function Read-StreamWithTimeout($Stream, [byte[]] $Buffer, [DateTime] $Deadline, [int] $TimeoutMilliseconds) {
+    $Remaining = [int] [Math]::Ceiling(($Deadline - [DateTime]::UtcNow).TotalMilliseconds)
+    if ($Remaining -le 0) { throw (New-DownloadTimeoutException $TimeoutMilliseconds) }
+
+    $ReadTask = $Stream.ReadAsync($Buffer, 0, $Buffer.Length)
+    if (-not $ReadTask.Wait($Remaining)) {
+        throw (New-DownloadTimeoutException $TimeoutMilliseconds)
+    }
+    return $ReadTask.Result
+}
+
+function Invoke-WebDownload([string] $Url, [string] $Referer, [string] $UserAgent) {
+    $Request = [System.Net.WebRequest]::Create($Url)
+    if ($Request -is [System.Net.HttpWebRequest]) {
+        $Request.Timeout = Get-DownloadTimeoutMilliseconds 0
+        # The read loop below enforces the actual, content-length-aware timeout.
+        $Request.ReadWriteTimeout = [int]::MaxValue
+        if ($UserAgent) { $Request.UserAgent = $UserAgent }
+        if ($Referer) { $Request.Referer = $Referer }
+    }
+
+    try {
+        $Response = $Request.GetResponse()
+    } catch [System.Net.WebException] {
+        $Exception = $_.Exception
+        if ($Exception.Response -and (([int]$Exception.Response.StatusCode -eq 403) -or ([int]$Exception.Response.StatusCode -eq 429))) {
+            $RetryAfter = 60
+            if ($Exception.Response.Headers['Retry-After'] -match '^\d+$') { $RetryAfter = [int]$Exception.Response.Headers['Retry-After'] }
+            Set-HostCooldown $Url $RetryAfter
+        }
+        throw
+    }
+
+    $Stream = $null
+    $Memory = New-Object System.IO.MemoryStream
+    try {
+        $Timeout = Get-DownloadTimeoutMilliseconds $Response.ContentLength
+        $Deadline = [DateTime]::UtcNow.AddMilliseconds($Timeout)
+        $Stream = $Response.GetResponseStream()
+        $Buffer = New-Object byte[] 81920
+
+        while (($Read = Read-StreamWithTimeout $Stream $Buffer $Deadline $Timeout) -gt 0) {
+            $Memory.Write($Buffer, 0, $Read)
+        }
+
+        return [pscustomobject] @{
+            Content         = $Memory.ToArray()
+            ResponseHeaders = $Response.Headers
+        }
+    } finally {
+        if ($null -ne $Stream) { $Stream.Dispose() }
+        $Memory.Dispose()
+        $Response.Dispose()
+    }
 }

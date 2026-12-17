@@ -373,6 +373,9 @@ function Invoke-Download ($url, $to, $cookies, $progress) {
     Wait-HostToken $reqUrl
     $wreq = [Net.WebRequest]::Create($reqUrl)
     if ($wreq -is [Net.HttpWebRequest]) {
+        $wreq.Timeout = Get-DownloadTimeoutMilliseconds 0
+        # The read loop below enforces the actual, content-length-aware timeout.
+        $wreq.ReadWriteTimeout = [int]::MaxValue
         $wreq.UserAgent = Get-UserAgent
         if (-not ($url -match 'sourceforge\.net' -or $url -match 'portableapps\.com')) {
             $wreq.Referer = strip_filename $url
@@ -437,6 +440,8 @@ function Invoke-Download ($url, $to, $cookies, $progress) {
     if ($total -eq -1 -and $wreq -is [net.ftpwebrequest]) {
         $total = ftp_file_size($url)
     }
+    $timeout = Get-DownloadTimeoutMilliseconds $total
+    $deadline = [DateTime]::UtcNow.AddMilliseconds($timeout)
 
     if ($progress -and ($total -gt 0)) {
         [console]::CursorVisible = $false
@@ -458,7 +463,7 @@ function Invoke-Download ($url, $to, $cookies, $progress) {
         $sw = [diagnostics.stopwatch]::StartNew()
 
         Trace-DownloadProgress $totalRead
-        while (($read = $s.read($buffer, 0, $buffer.length)) -gt 0) {
+        while (($read = Read-StreamWithTimeout $s $buffer $deadline $timeout) -gt 0) {
             $fs.write($buffer, 0, $read)
             $totalRead += $read
             if ($sw.elapsedmilliseconds -gt 100) {

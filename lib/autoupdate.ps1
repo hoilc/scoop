@@ -3,12 +3,10 @@ function find_hash_in_rdf([String] $url, [String] $basename) {
     $xml = $null
     try {
         # Download and parse RDF XML file
-        $wc = New-Object Net.Webclient
-        $wc.Headers.Add('Referer', (strip_filename $url))
-        $wc.Headers.Add('User-Agent', (Get-UserAgent))
         Wait-HostToken $url
-        $data = $wc.DownloadData($url)
-        [xml]$xml = (Get-Encoding($wc)).GetString($data)
+        $response = Invoke-WebDownload $url (strip_filename $url) (Get-UserAgent)
+        $data = $response.Content
+        [xml]$xml = (Get-Encoding($response)).GetString($data)
     } catch [System.Net.WebException] {
         Write-Host $_ -ForegroundColor DarkRed
         Write-Host "URL $url is not valid" -ForegroundColor DarkRed
@@ -34,18 +32,16 @@ function find_hash_in_textfile([String] $url, [Hashtable] $substitutions, [Strin
     }
 
     try {
-        $wc = New-Object Net.Webclient
-        $wc.Headers.Add('Referer', (strip_filename $url))
-        $wc.Headers.Add('User-Agent', (Get-UserAgent))
         Wait-HostToken $url
-        $data = $wc.DownloadData($url)
+        $response = Invoke-WebDownload $url (strip_filename $url) (Get-UserAgent)
+        $data = $response.Content
         $ms = New-Object System.IO.MemoryStream
         $ms.Write($data, 0, $data.Length)
         $ms.Seek(0, 0) | Out-Null
         if ($data[0] -eq 0x1F -and $data[1] -eq 0x8B) {
             $ms = New-Object System.IO.Compression.GZipStream($ms, [System.IO.Compression.CompressionMode]::Decompress)
         }
-        $hashfile = (New-Object System.IO.StreamReader($ms, (Get-Encoding $wc))).ReadToEnd()
+        $hashfile = (New-Object System.IO.StreamReader($ms, (Get-Encoding $response))).ReadToEnd()
     } catch [system.net.webexception] {
         Write-Host $_ -ForegroundColor DarkRed
         Write-Host "URL $url is not valid" -ForegroundColor DarkRed
@@ -97,18 +93,16 @@ function find_hash_in_json([String] $url, [Hashtable] $substitutions, [String] $
     $json = $null
 
     try {
-        $wc = New-Object Net.Webclient
-        $wc.Headers.Add('Referer', (strip_filename $url))
-        $wc.Headers.Add('User-Agent', (Get-UserAgent))
         Wait-HostToken $url
-        $data = $wc.DownloadData($url)
+        $response = Invoke-WebDownload $url (strip_filename $url) (Get-UserAgent)
+        $data = $response.Content
         $ms = New-Object System.IO.MemoryStream
         $ms.Write($data, 0, $data.Length)
         $ms.Seek(0, 0) | Out-Null
         if ($data[0] -eq 0x1F -and $data[1] -eq 0x8B) {
             $ms = New-Object System.IO.Compression.GZipStream($ms, [System.IO.Compression.CompressionMode]::Decompress)
         }
-        $json = (New-Object System.IO.StreamReader($ms, (Get-Encoding $wc))).ReadToEnd()
+        $json = (New-Object System.IO.StreamReader($ms, (Get-Encoding $response))).ReadToEnd()
     } catch [System.Net.WebException] {
         Write-Host $_ -ForegroundColor DarkRed
         Write-Host "URL $url is not valid" -ForegroundColor DarkRed
@@ -126,18 +120,16 @@ function find_hash_in_xml([String] $url, [Hashtable] $substitutions, [String] $x
     $xml = $null
 
     try {
-        $wc = New-Object Net.Webclient
-        $wc.Headers.Add('Referer', (strip_filename $url))
-        $wc.Headers.Add('User-Agent', (Get-UserAgent))
         Wait-HostToken $url
-        $data = $wc.DownloadData($url)
+        $response = Invoke-WebDownload $url (strip_filename $url) (Get-UserAgent)
+        $data = $response.Content
         $ms = New-Object System.IO.MemoryStream
         $ms.Write($data, 0, $data.Length)
         $ms.Seek(0, 0) | Out-Null
         if ($data[0] -eq 0x1F -and $data[1] -eq 0x8B) {
             $ms = New-Object System.IO.Compression.GZipStream($ms, [System.IO.Compression.CompressionMode]::Decompress)
         }
-        $xml = [xml]((New-Object System.IO.StreamReader($ms, (Get-Encoding $wc))).ReadToEnd())
+        $xml = [xml]((New-Object System.IO.StreamReader($ms, (Get-Encoding $response))).ReadToEnd())
     } catch [system.net.webexception] {
         Write-Host $_ -ForegroundColor DarkRed
         Write-Host "URL $url is not valid" -ForegroundColor DarkRed
@@ -172,7 +164,7 @@ function find_hash_in_headers([String] $url) {
         $req.Referer = (strip_filename $url)
         $req.AllowAutoRedirect = $false
         $req.UserAgent = (Get-UserAgent)
-        $req.Timeout = 2000
+        $req.Timeout = Get-DownloadTimeoutMilliseconds 0
         $req.Method = 'HEAD'
         Wait-HostToken $url
         $res = $req.GetResponse()
