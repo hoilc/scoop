@@ -2,11 +2,11 @@
 # Each host has an independent burst capacity and token refill rate.
 # One token is consumed for every HTTP request; callers wait when the bucket is empty.
 
-# A download gets at least 60 seconds, plus one second for every MiB.
-# The larger of the two values is used, so slow but healthy large downloads
-# are allowed to finish while stalled transfers are still aborted.
+# A download gets at least 60 seconds, with a size allowance of five minutes
+# per GiB. The larger of the two values is used, so slow but healthy large
+# downloads are allowed to finish while stalled transfers are still aborted.
 $script:DownloadTimeoutBaseSeconds = 60
-$script:DownloadTimeoutBytesPerSecond = 1MB
+$script:DownloadTimeoutBytesPerSecond = 1GB / 300
 
 $script:HostBuckets = @{}
 $script:DefaultRate = @{ Burst = 20.0; PerSecond = 20.0 }
