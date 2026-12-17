@@ -244,6 +244,7 @@ $Queue | ForEach-Object {
     }
 
     $wc.Headers.Add('Referer', (strip_filename $url))
+    Wait-HostToken $url
     $wc.DownloadDataAsync($url, $state)
 }
 
@@ -281,6 +282,11 @@ while ($in_progress -gt 0) {
         }
         $err = $ev.SourceEventArgs.Error
         if ($err) {
+            if ($err -is [System.Net.WebException] -and $err.Response -and (([int]$err.Response.StatusCode -eq 403) -or ([int]$err.Response.StatusCode -eq 429))) {
+                $RetryAfter = 60
+                if ($err.Response.Headers['Retry-After'] -match '^\d+$') { $RetryAfter = [int]$err.Response.Headers['Retry-After'] }
+                Set-HostCooldown $url $RetryAfter
+            }
             next "$($err.message)`r`nURL $url is not valid"
             continue
         }

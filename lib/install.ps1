@@ -1,3 +1,5 @@
+. "$PSScriptRoot\ratelimit.ps1"
+
 function nightly_version($quiet = $false) {
     if (!$quiet) {
         warn "This is a nightly version. Downloaded files won't be verified."
@@ -368,6 +370,7 @@ function Invoke-CachedAria2Download ($app, $version, $manifest, $architecture, $
 # download with filesize and progress indicator
 function Invoke-Download ($url, $to, $cookies, $progress) {
     $reqUrl = ($url -split '#')[0]
+    Wait-HostToken $reqUrl
     $wreq = [Net.WebRequest]::Create($reqUrl)
     if ($wreq -is [Net.HttpWebRequest]) {
         $wreq.UserAgent = Get-UserAgent
@@ -394,6 +397,11 @@ function Invoke-Download ($url, $to, $cookies, $progress) {
         $wres = $wreq.GetResponse()
     } catch [System.Net.WebException] {
         $exc = $_.Exception
+        if ($exc.Response -and (([int]$exc.Response.StatusCode -eq 403) -or ([int]$exc.Response.StatusCode -eq 429))) {
+            $RetryAfter = 60
+            if ($exc.Response.Headers['Retry-After'] -match '^\d+$') { $RetryAfter = [int]$exc.Response.Headers['Retry-After'] }
+            Set-HostCooldown $reqUrl $RetryAfter
+        }
         $handledCodes = @(
             [System.Net.HttpStatusCode]::MovedPermanently, # HTTP 301
             [System.Net.HttpStatusCode]::Found, # HTTP 302
