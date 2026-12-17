@@ -6,6 +6,7 @@ function find_hash_in_rdf([String] $url, [String] $basename) {
         $wc = New-Object Net.Webclient
         $wc.Headers.Add('Referer', (strip_filename $url))
         $wc.Headers.Add('User-Agent', (Get-UserAgent))
+        Wait-HostToken $url
         $data = $wc.DownloadData($url)
         [xml]$xml = (Get-Encoding($wc)).GetString($data)
     } catch [System.Net.WebException] {
@@ -36,6 +37,7 @@ function find_hash_in_textfile([String] $url, [Hashtable] $substitutions, [Strin
         $wc = New-Object Net.Webclient
         $wc.Headers.Add('Referer', (strip_filename $url))
         $wc.Headers.Add('User-Agent', (Get-UserAgent))
+        Wait-HostToken $url
         $data = $wc.DownloadData($url)
         $ms = New-Object System.IO.MemoryStream
         $ms.Write($data, 0, $data.Length)
@@ -98,6 +100,7 @@ function find_hash_in_json([String] $url, [Hashtable] $substitutions, [String] $
         $wc = New-Object Net.Webclient
         $wc.Headers.Add('Referer', (strip_filename $url))
         $wc.Headers.Add('User-Agent', (Get-UserAgent))
+        Wait-HostToken $url
         $data = $wc.DownloadData($url)
         $ms = New-Object System.IO.MemoryStream
         $ms.Write($data, 0, $data.Length)
@@ -126,6 +129,7 @@ function find_hash_in_xml([String] $url, [Hashtable] $substitutions, [String] $x
         $wc = New-Object Net.Webclient
         $wc.Headers.Add('Referer', (strip_filename $url))
         $wc.Headers.Add('User-Agent', (Get-UserAgent))
+        Wait-HostToken $url
         $data = $wc.DownloadData($url)
         $ms = New-Object System.IO.MemoryStream
         $ms.Write($data, 0, $data.Length)
@@ -170,6 +174,7 @@ function find_hash_in_headers([String] $url) {
         $req.UserAgent = (Get-UserAgent)
         $req.Timeout = 2000
         $req.Method = 'HEAD'
+        Wait-HostToken $url
         $res = $req.GetResponse()
         if (([int]$res.StatusCode -ge 300) -and ([int]$res.StatusCode -lt 400)) {
             if ($res.Headers['Digest'] -match 'SHA-256=([^,]+)' -or $res.Headers['Digest'] -match 'SHA=([^,]+)' -or $res.Headers['Digest'] -match 'MD5=([^,]+)') {
