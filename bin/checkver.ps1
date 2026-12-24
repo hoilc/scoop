@@ -22,9 +22,10 @@
 .NOTES
     SCOOP_CHECKVER_SKIP_FILE optionally points to a text file with one skip key per line:
     a lowercase manifest name, or a lowercase manifest name followed by @ and the exact version.
-    SCOOP_CHECKVER_ERRORS_FILE receives a checkver-started JSON object per invocation and
-    one type=failure JSON object per failure (app and version). An empty version means
-    checkver failed before finding a usable target version.
+    SCOOP_CHECKVER_ERRORS_FILE receives a checkver-started JSON object per invocation,
+    type=failure objects for failures and type=update-succeeded objects after a successful
+    autoupdate (each with app and version). An empty failure version means checkver failed
+    before finding a usable target version.
 .EXAMPLE
     PS BUCKETROOT > .\bin\checkver.ps1
     Check all manifest inside default directory.
@@ -115,6 +116,13 @@ function Write-CheckverFailure([string] $Name, [string] $Message, [string] $Targ
     Write-Host "${Name}: $Message" -ForegroundColor DarkRed
     if ($checkverErrorsFile) {
         $record = @{ type = 'failure'; app = $Name; version = $TargetVersion } | ConvertTo-Json -Compress
+        [System.IO.File]::AppendAllText($checkverErrorsFile, $record + "`n")
+    }
+}
+
+function Write-CheckverUpdateSuccess([string] $Name, [string] $UpdatedVersion) {
+    if ($checkverErrorsFile) {
+        $record = @{ type = 'update-succeeded'; app = $Name; version = $UpdatedVersion } | ConvertTo-Json -Compress
         [System.IO.File]::AppendAllText($checkverErrorsFile, $record + "`n")
     }
 }
@@ -461,6 +469,7 @@ while ($in_progress -gt 0) {
                 Write-Host 'Forcing autoupdate!' -ForegroundColor DarkMagenta
             }
             Invoke-AutoUpdate $app $file $json $ver $matchesHashtable # 'autoupdate.ps1'
+            Write-CheckverUpdateSuccess $app $ver
         }
     } catch {
         Write-CheckverFailure $app $_.Exception.Message $targetVersion
