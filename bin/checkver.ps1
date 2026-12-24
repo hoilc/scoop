@@ -4,8 +4,8 @@
 .DESCRIPTION
     Checks websites for newer versions using an (optional) regular expression defined in the manifest.
 .PARAMETER App
-    Manifest name to search.
-    Placeholders are supported.
+    Manifest name(s) to search.
+    Placeholders and comma-separated values are supported.
 .PARAMETER Dir
     Where to search for manifest(s).
 .PARAMETER Update
@@ -58,7 +58,7 @@
     Check manifest APP.json inside ./DIR directory and update if there is newer version.
 #>
 param(
-    [String] $App = '*',
+    [String[]] $App = @('*'),
     [ValidateScript( {
         if (!(Test-Path $_ -Type Container)) {
             throw "$_ is not a directory!"
@@ -82,21 +82,25 @@ param(
 . "$PSScriptRoot\..\lib\versions.ps1"
 . "$PSScriptRoot\..\lib\install.ps1" # needed for hash generation
 
-if ($App -ne '*' -and (Test-Path $App -PathType Leaf)) {
-    $Dir = Split-Path $App
-    $files = Get-ChildItem $Dir -Filter (Split-Path $App -Leaf)
+$apps = @($App | ForEach-Object { $_ -split ',' } | ForEach-Object { $_.Trim() } | Where-Object { $_ })
+if ($apps.Count -eq 1 -and $apps[0] -ne '*' -and (Test-Path $apps[0] -PathType Leaf)) {
+    $Dir = Split-Path $apps[0]
+    $files = Get-ChildItem $Dir -Filter (Split-Path $apps[0] -Leaf)
 } elseif ($Dir) {
     $Dir = Convert-Path $Dir
-    $files = Get-ChildItem $Dir -Filter "$App.json" -Recurse
+    $seenFiles = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+    $files = @(foreach ($appPattern in $apps) {
+        Get-ChildItem $Dir -Filter "$appPattern.json" -Recurse | Where-Object { $seenFiles.Add($_.FullName) }
+    })
 } else {
     throw "'-Dir' parameter required if '-App' is not a filepath!"
 }
 
 $GitHubToken = Get-GitHubToken
 
-# don't use $Version with $App = '*'
-if ($App -eq '*' -and $Version -ne '') {
-    throw "Don't use '-Version' with '-App *'!"
+# don't use $Version with multiple apps or wildcard
+if (($apps.Count -ne 1 -or $apps[0] -eq '*') -and $Version -ne '') {
+    throw "Don't use '-Version' with multiple apps or '-App *'!"
 }
 
 $checkverSkips = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
@@ -108,7 +112,7 @@ if ($env:SCOOP_CHECKVER_SKIP_FILE) {
 
 $checkverErrorsFile = $env:SCOOP_CHECKVER_ERRORS_FILE
 if ($checkverErrorsFile) {
-    $startRecord = @{ type = 'checkver-started'; app = [string] $App } | ConvertTo-Json -Compress
+    $startRecord = @{ type = 'checkver-started'; app = ($apps -join ',') } | ConvertTo-Json -Compress
     [System.IO.File]::AppendAllText($checkverErrorsFile, $startRecord + "`n")
 }
 

@@ -9,8 +9,8 @@
 .PARAMETER OriginBranch
     Origin (local) branch name.
 .PARAMETER App
-    Manifest name to search.
-    Placeholders are supported.
+    Manifest name(s) to search.
+    Placeholders and comma-separated values are supported.
 .PARAMETER CommitMessageFormat
     The format of the commit message.
     <app> will be replaced with the file name of manifest.
@@ -29,6 +29,11 @@
     Updated manifests will not be shown.
 .PARAMETER ThrowError
     Throw error as exception instead of just printing it.
+.PARAMETER SpecialSnowflakesOnly
+    Skip the regular checkver pass and only run -ForceUpdate on SpecialSnowflakes.
+.NOTES
+    SCOOP_AUTO_PR_APP optionally overrides -App when -App is not explicitly specified (comma-separated).
+    SCOOP_AUTO_PR_SPECIAL_SNOWFLAKES_ONLY='1' enables -SpecialSnowflakesOnly.
 .EXAMPLE
     PS BUCKETROOT > .\bin\auto-pr.ps1 'someUsername/repository:branch' -Request
 .EXAMPLE
@@ -46,7 +51,7 @@ param(
     })]
     [String] $Upstream,
     [String] $OriginBranch = 'master',
-    [String] $App = '*',
+    [String[]] $App = @('*'),
     [String] $CommitMessageFormat = '<app>: Update to version <version>',
     [ValidateScript( {
         if (!(Test-Path $_ -Type Container)) {
@@ -61,14 +66,20 @@ param(
     [Switch] $Help,
     [string[]] $SpecialSnowflakes,
     [Switch] $SkipUpdated,
-    [Switch] $ThrowError
+    [Switch] $ThrowError,
+    [Switch] $SpecialSnowflakesOnly
 )
 
 . "$PSScriptRoot\..\lib\manifest.ps1"
 . "$PSScriptRoot\..\lib\json.ps1"
 
-if ($App -ne '*' -and (Test-Path $App -PathType Leaf)) {
-    $Dir = Split-Path $App
+$apps = @($App | ForEach-Object { $_ -split ',' } | ForEach-Object { $_.Trim() } | Where-Object { $_ })
+if (-not $PSBoundParameters.ContainsKey('App') -and $env:SCOOP_AUTO_PR_APP) {
+    $apps = @($env:SCOOP_AUTO_PR_APP -split ',' | ForEach-Object { $_.Trim() } | Where-Object { $_ })
+}
+
+if ($apps.Count -eq 1 -and $apps[0] -ne '*' -and (Test-Path $apps[0] -PathType Leaf)) {
+    $Dir = Split-Path $apps[0]
 } elseif ($Dir) {
     $Dir = Convert-Path $Dir
 } else {
@@ -172,11 +183,15 @@ if ($Push) {
     execute "hub push origin $OriginBranch"
 }
 
-. "$PSScriptRoot\checkver.ps1" -App $App -Dir $Dir -Update -SkipUpdated:$SkipUpdated -ThrowError:$ThrowError
+$skipRegularCheck = $SpecialSnowflakesOnly -or ($env:SCOOP_AUTO_PR_SPECIAL_SNOWFLAKES_ONLY -eq '1')
+if (-not $skipRegularCheck -and $apps.Count -gt 0) {
+    . "$PSScriptRoot\checkver.ps1" -App $apps -Dir $Dir -Update -SkipUpdated:$SkipUpdated -ThrowError:$ThrowError
+}
 if ($SpecialSnowflakes) {
-    Write-Host "Forcing update on our special snowflakes: $($SpecialSnowflakes -join ',')" -ForegroundColor DarkCyan
-    $SpecialSnowflakes -split ',' | ForEach-Object {
-        . "$PSScriptRoot\checkver.ps1" $_ -Dir $Dir -ForceUpdate -ThrowError:$ThrowError
+    $snowflakes = @($SpecialSnowflakes | ForEach-Object { $_ -split ',' } | ForEach-Object { $_.Trim() } | Where-Object { $_ })
+    if ($snowflakes.Count -gt 0) {
+        Write-Host "Forcing update on our special snowflakes: $($snowflakes -join ',')" -ForegroundColor DarkCyan
+        . "$PSScriptRoot\checkver.ps1" -App $snowflakes -Dir $Dir -ForceUpdate -ThrowError:$ThrowError
     }
 }
 
