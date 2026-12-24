@@ -23,9 +23,9 @@
     SCOOP_CHECKVER_SKIP_FILE optionally points to a text file with one skip key per line:
     a lowercase manifest name, or a lowercase manifest name followed by @ and the exact version.
     SCOOP_CHECKVER_ERRORS_FILE receives a checkver-started JSON object per invocation,
-    type=failure objects for failures and type=update-succeeded objects after a successful
-    autoupdate (each with app and version). An empty failure version means checkver failed
-    before finding a usable target version.
+    type=failure objects with a reason, type=update-succeeded objects after a successful
+    autoupdate, and type=acknowledged-skip objects when an ACK skips a manifest or version.
+    An empty failure version means checkver failed before finding a usable target version.
 .EXAMPLE
     PS BUCKETROOT > .\bin\checkver.ps1
     Check all manifest inside default directory.
@@ -115,7 +115,14 @@ if ($checkverErrorsFile) {
 function Write-CheckverFailure([string] $Name, [string] $Message, [string] $TargetVersion) {
     Write-Host "${Name}: $Message" -ForegroundColor DarkRed
     if ($checkverErrorsFile) {
-        $record = @{ type = 'failure'; app = $Name; version = $TargetVersion } | ConvertTo-Json -Compress
+        $record = @{ type = 'failure'; app = $Name; version = $TargetVersion; message = $Message } | ConvertTo-Json -Compress
+        [System.IO.File]::AppendAllText($checkverErrorsFile, $record + "`n")
+    }
+}
+
+function Write-CheckverAcknowledgedSkip([string] $Name, [string] $SkippedVersion) {
+    if ($checkverErrorsFile) {
+        $record = @{ type = 'acknowledged-skip'; app = $Name; version = $SkippedVersion } | ConvertTo-Json -Compress
         [System.IO.File]::AppendAllText($checkverErrorsFile, $record + "`n")
     }
 }
@@ -135,6 +142,7 @@ $files | ForEach-Object {
     $name = $_.BaseName
     if ($checkverSkips.Contains($name.ToLowerInvariant())) {
         Write-Host "Skipping $name (acknowledged)"
+        Write-CheckverAcknowledgedSkip $name ([string]::Empty)
         return
     }
     $json = parse_json $file
@@ -439,6 +447,7 @@ while ($in_progress -gt 0) {
             $skipKey = $app.ToLowerInvariant() + '@' + $targetVersion
             if ($checkverSkips.Contains($skipKey)) {
                 Write-Host "Skipping $app@$targetVersion (acknowledged)"
+                Write-CheckverAcknowledgedSkip $app $targetVersion
                 continue
             }
         }
